@@ -24,9 +24,13 @@
 #
 # -- END_HEADER ---
 
+# Load lustre zdb helper functions
+source /usr/local/lib/lustre_zdb.sh
+
 # Run on the MDS
 
 declare -r __scriptname__="$0"
+declare __zdb__="zdb"
 
 main() {
     local input=$1
@@ -37,6 +41,12 @@ main() {
     fi
     if IFS=: read oss_ip dataset snapshot1 snapshot2 zfs_obj <<< ${input}; then
         echo "$__scriptname__: oss_ip=${oss_ip} dataset=${dataset} snapshot1=${snapshot1} snapshot2=${snapshot2} zfs_obj=${zfs_obj}" >&2
+
+        # Set zdb command
+        zdb_init ${oss_ip}
+        rc=$?
+        [ "$rc" -ne 0 ] && return $rc
+        echo "using: $__zdb__"
 
         # Retrieve ZFS block size
         ssh ${oss_ip} "zfs get -Hp recordsize ${dataset} | awk '{print\"blocksize=\"\$3}'"
@@ -52,7 +62,7 @@ main() {
 
         # Retrieve ZFS object block pointer table for snapshot2
         ssh ${oss_ip} \
-                "zdb -ddddd ${dataset}@${snapshot2} ${zfs_obj}"
+                "$__zdb__ -ddddd ${dataset}@${snapshot2} ${zfs_obj}"
         ret=$?
     fi
     return $ret

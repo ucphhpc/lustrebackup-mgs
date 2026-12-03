@@ -36,7 +36,10 @@ declare __mdt__=""
 declare __snapname__=""
 declare __ost_idx__=""
 declare __oid__=""
+declare __zdb__="zdb"
 
+# Load lustre zdb helper functions
+source /usr/local/lib/lustre_zdb.sh
 
 usage () {
     # Usage help
@@ -147,28 +150,28 @@ fid_to_zfs_obj() {
     # ZFS master node is always object 1 — contains filesystem-level metadata
     # including a pointer to the root directory object via the ROOT key
     local root_obj=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} 1 | awk '/ROOT =/{print \$3}'")
+        "$__zdb__ -dddd ${dataset} 1 | awk '/ROOT =/{print \$3}'")
     echo "root_obj: ${root_obj}"
 
     # The root directory object contains all top-level Lustre structures
     # created at mkfs time — CONFIGS, oi.* OI shards, O (object store),
     # LFSCK, seq_srv etc. We look up the "O" key to find the object store root
     local O_obj=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} ${root_obj} | awk '/^\t\tO =/{print \$3}'")
+        "$__zdb__ -dddd ${dataset} ${root_obj} | awk '/^\t\tO =/{print \$3}'")
     echo "O_obj: ${O_obj}"
 
     # The object store root contains one subdirectory per FID sequence group
     # IDIF sequences (OST data objects) always map to a directory named "0"
     # regardless of the actual sequence value or OST index
     local seq_obj=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} ${O_obj} | awk '/^\t\t0 =/{print \$3}'")
+        "$__zdb__ -dddd ${dataset} ${O_obj} | awk '/^\t\t0 =/{print \$3}'")
     echo "seq_obj: ${seq_obj}"
 
     # The IDIF sequence directory contains OSD_OST_MAP_SIZE hash bucket
     # subdirectories named d0..d<OSD_OST_MAP_SIZE-1>
     # We count only the d* directories to derive the actual map size
     local map_size=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} ${seq_obj} | grep -cP '^\t\td[0-9]+'")
+        "$__zdb__ -dddd ${dataset} ${seq_obj} | grep -cP '^\t\td[0-9]+'")
     if [ -z "${map_size}" ] || [ "${map_size}" -eq 0 ]; then
         echo "fid_to_zfs_obj: error: could not determine map_size" >&2
         return 1
@@ -185,14 +188,14 @@ fid_to_zfs_obj() {
     # Each bucket directory is a ZAP named d<bucket> containing the
     # object id to ZFS dnode mappings for all objects in that bucket
     local d_obj=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} ${seq_obj} | awk '/^\t\td${bucket} =/{print \$3}'")
+        "$__zdb__ -dddd ${dataset} ${seq_obj} | awk '/^\t\td${bucket} =/{print \$3}'")
     echo "d_obj: ${d_obj}"
 
     # Look up the decimal object id in the bucket directory ZAP
     # The value is the actual ZFS dnode object number which can be
-    # passed to zdb -ddddd to inspect block pointers and birth txg values
+    # passed to $__zdb__ -ddddd to inspect block pointers and birth txg values
     local zfs_obj=$(ssh ${oss_ipaddr} \
-        "zdb -dddd ${dataset} ${d_obj} | awk '/^\t\t${fid_oid_int} =/{print \$3}'")
+        "$__zdb__ -dddd ${dataset} ${d_obj} | awk '/^\t\t${fid_oid_int} =/{print \$3}'")
     echo "zfs_obj: ${zfs_obj}"
 }
 
@@ -242,6 +245,12 @@ main() {
         echo " for OST with index ${ost_idx_hex} for ${__fsname__}-${__mdt__}" >&2
         return 1
     fi
+
+    # Set zdb command
+    zdb_init ${oss_ip}
+    rc=$?
+    [ "$rc" -ne 0 ] && return $rc
+    echo "using: $__zdb__"
 
     # If snapshot name is given apply to dataset
     if [ -n "$__snapname__" ]; then
