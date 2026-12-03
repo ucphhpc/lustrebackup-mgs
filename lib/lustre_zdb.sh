@@ -40,7 +40,7 @@ zdb_init() {
         return 0
     else
         # Make sure __lustre_zdb_lib__ is present and updated on the OSS
-        rsync -a "${__lustre_zdb_lib__}" "${oss_ipaddr}:/usr/local/lib/"
+        rsync -aL "${__lustre_zdb_lib__}" "${oss_ipaddr}:/usr/local/lib/"
         ret=$?
         if [ "$ret" -eq 0 ]; then
             __zdb__="LD_PRELOAD=${__lustre_zdb_lib__} zdb"
