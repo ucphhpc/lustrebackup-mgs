@@ -33,7 +33,6 @@ declare -r __lustre_zdb_lib__="/usr/local/lib/lustre_zdb.so"
 # ============================================================
 zdb_init() {
     local oss_ipaddr=$1
-    global __zdb__="zdb"
     if [ ! -f "${__lustre_zdb_lib__}" ]; then
         # No local zdb lib extension found
         # (using default zdb) 
