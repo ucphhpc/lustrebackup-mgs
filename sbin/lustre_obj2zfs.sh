@@ -118,6 +118,9 @@ get_oss_ip() {
         | awk '{print $2}' \
         | cut -d@ -f1 \
         | head -1
+    ret=$?
+
+    return $ret
 }
 
 # ============================================================
@@ -131,6 +134,9 @@ get_ost_dataset() {
     ssh ${oss_ipaddr} \
         "lctl get_param osd-zfs.${fsname}-${ost_name}.mntdev \
         | awk -F'.mntdev=' '{print \$2}'"
+    ret=$?
+
+    return $ret
 }
 
 # ============================================================
@@ -149,32 +155,52 @@ fid_to_zfs_obj() {
 
     # ZFS master node is always object 1 — contains filesystem-level metadata
     # including a pointer to the root directory object via the ROOT key
-    local root_obj=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} 1 | awk '/ROOT =/{print \$3}'")
+    zdb_cmd="$__zdb__ -dddd ${dataset} 1 | awk '/ROOT =/{print \$3}'"
+    local root_obj=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${root_obj}" ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, root_obj: ${root_obj}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
+    fi
     echo "root_obj: ${root_obj}"
 
     # The root directory object contains all top-level Lustre structures
     # created at mkfs time — CONFIGS, oi.* OI shards, O (object store),
     # LFSCK, seq_srv etc. We look up the "O" key to find the object store root
-    local O_obj=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} ${root_obj} | awk '/^\t\tO =/{print \$3}'")
+    zdb_cmd="$__zdb__ -dddd ${dataset} ${root_obj} | awk '/^\t\tO =/{print \$3}'"
+    local O_obj=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${O_obj}" ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, O_obj: ${O_obj}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
+    fi
     echo "O_obj: ${O_obj}"
 
     # The object store root contains one subdirectory per FID sequence group
     # IDIF sequences (OST data objects) always map to a directory named "0"
     # regardless of the actual sequence value or OST index
-    local seq_obj=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} ${O_obj} | awk '/^\t\t0 =/{print \$3}'")
+    zdb_cmd="$__zdb__ -dddd ${dataset} ${O_obj} | awk '/^\t\t0 =/{print \$3}'"
+    local seq_obj=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${seq_obj}" ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, seq_obj: ${seq_obj}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
+    fi
     echo "seq_obj: ${seq_obj}"
 
     # The IDIF sequence directory contains OSD_OST_MAP_SIZE hash bucket
     # subdirectories named d0..d<OSD_OST_MAP_SIZE-1>
     # We count only the d* directories to derive the actual map size
-    local map_size=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} ${seq_obj} | grep -cP '^\t\td[0-9]+'")
-    if [ -z "${map_size}" ] || [ "${map_size}" -eq 0 ]; then
-        echo "fid_to_zfs_obj: error: could not determine map_size" >&2
-        return 1
+    zdb_cmd="$__zdb__ -dddd ${dataset} ${seq_obj} | grep -cP '^\t\td[0-9]+'"
+    local map_size=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${map_size}" ] || [ "${map_size}" -eq 0 ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, map_size: ${map_size}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
     fi
     echo "map_size: ${map_size}"
 
@@ -187,23 +213,37 @@ fid_to_zfs_obj() {
     # Look up the bucket directory object number from the sequence directory
     # Each bucket directory is a ZAP named d<bucket> containing the
     # object id to ZFS dnode mappings for all objects in that bucket
-    local d_obj=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} ${seq_obj} | awk '/^\t\td${bucket} =/{print \$3}'")
+    zdb_cmd="$__zdb__ -dddd ${dataset} ${seq_obj} | awk '/^\t\td${bucket} =/{print \$3}'"
+    local d_obj=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${d_obj}" ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, d_obj: ${d_obj}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
+    fi
     echo "d_obj: ${d_obj}"
 
     # Look up the decimal object id in the bucket directory ZAP
     # The value is the actual ZFS dnode object number which can be
     # passed to $__zdb__ -ddddd to inspect block pointers and birth txg values
-    local zfs_obj=$(ssh ${oss_ipaddr} \
-        "$__zdb__ -dddd ${dataset} ${d_obj} | awk '/^\t\t${fid_oid_int} =/{print \$3}'")
+    zdb_cmd="$__zdb__ -dddd ${dataset} ${d_obj} | awk '/^\t\t${fid_oid_int} =/{print \$3}'"
+    local zfs_obj=$(ssh ${oss_ipaddr} "${zdb_cmd}")
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${zfs_obj}" ]; then
+        echo "fid_to_zfs_obj: oss_ipaddr: ${oss_ipaddr}: error: ${zdb_cmd} -> ret: $ret, zfs_obj: ${zfs_obj}" >&2
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
+    fi
     echo "zfs_obj: ${zfs_obj}"
+
+    return 0
 }
 
 # ============================================================
 # Main
 # ============================================================
 main() {
-    local rc=0
+    local ret=0
     parse_input "${@}"
     if [[ -z "$__fsname__" \
         || -z "$__mdt__" \
@@ -222,34 +262,38 @@ main() {
 
     # Check that OST is active on this MDS
     is_active_ost ${__fsname__} ${__mdt__} ${ost_name}
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
+    ret=$?
+    if [ "$ret" -ne 0 ]; then
         echo -n "No active OST with index ${ost_idx_hex}" >&2
         echo " found for ${__fsname__}-${__mdt__}" >&2
-        return 1
+        return $ret
     fi
 
     # Resolve OSS IP from osp on MDS
     oss_ip=$(get_oss_ip ${__fsname__} ${__mdt__} ${ost_name})
-    if [ -z "${oss_ip}" ]; then
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${oss_ip}" ]; then
         echo "Failed to resolve oss_ip for OST with index ${ost_idx_hex}" >&2
         echo " found for ${__fsname__}-${__mdt__}" >&2
-        return 1
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
     fi
     echo "oss_ip: ${oss_ip}"
 
     # Resolve ZFS dataset on OSS via osp on MDS
     dataset=$(get_ost_dataset ${oss_ip} ${__fsname__} ${ost_name})
-    if [ -z "${dataset}" ]; then
+    ret=$?
+    if [ "$ret" -ne 0 ] || [ -z "${dataset}" ]; then
         echo -n "Failed to resolve dataset from oss_ip: ${oss_ip}" >&2
         echo " for OST with index ${ost_idx_hex} for ${__fsname__}-${__mdt__}" >&2
-        return 1
+        [ "$ret" -eq 0 ] && ret=1
+        return $ret
     fi
 
     # Set zdb command
     zdb_init ${oss_ip}
-    rc=$?
-    [ "$rc" -ne 0 ] && return $rc
+    ret=$?
+    [ "$ret" -ne 0 ] && return $ret
     echo "using: $__zdb__"
 
     # If snapshot name is given apply to dataset
@@ -261,10 +305,11 @@ main() {
     # Resolve ZFS object id from FID
     t1=$(date +%s%N)
     fid_to_zfs_obj ${oss_ip} ${dataset} ${__oid__}
+    ret=$?
     t2=$(date +%s%N)
     echo "fid_to_zfs_obj: $(((t2-t1)/1000000)) ms" >&2
 
-    return $rc
+    return $ret
 }
 
 # === Main ===
